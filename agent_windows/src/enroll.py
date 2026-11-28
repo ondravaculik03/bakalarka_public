@@ -90,12 +90,17 @@ def enroll(server_url, code, cert_hash):
     server_url = server_url.rstrip("/")
 
     ca_pem = download_server_ca(server_url)
-    certificate = x509.load_pem_x509_certificate(ca_pem)
+    try:
+        certificate = x509.load_pem_x509_certificate(ca_pem)
+    except ValueError:
+        fail(
+            f"The server at {server_url} didn't send a certificate. Check the address and that "
+            "it's the Mastiff server's port 8443."
+        )
     check_fingerprint(certificate, cert_hash)
     # ověřená CA serveru, nevadí, když se pak enroll nepovede. Ukládá se jen ten jeden
     # zkontrolovaný certifikát, ne stažené bajty: útočník by za něj mohl připsat svou CA
     # a verify=ca.pem by pak věřilo oběma
-    config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     with open(config.CA_FILE, "wb") as f:
         f.write(certificate.public_bytes(serialization.Encoding.PEM))
 

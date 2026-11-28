@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 import requests
@@ -13,14 +14,18 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 from src import __version__ as AGENT_VERSION
+from src import config
 
 logger = logging.getLogger(__name__)
 
 GITHUB_REPO = "ondravaculik03/bakalarka_public"
 
+# Datum poslední kontroly zvlášť, ne v config.json: ten drží identitu stroje a píše ho jen enroll.
+# save() přepíše celý soubor, takže zápis bez načtení nebo dva běhy naráz by smazaly zápis stroje
+LAST_UPDATE_CHECK_FILE = config.CONFIG_DIR / "last_update_check.txt"
+
 # Veřejný klíč releasů (Ed25519, base64), vypíše ho scripts/create_release_signing_key.py.
 # HTTPS jen dokazuje že soubor je z GitHubu, podpis že ho vydal majitel soukromého klíče.
-# Dokud je tu placeholder, podpis nikdy neprojde = žádná aktualizace (bezpečná výchozí hodnota).
 RELEASE_PUBLIC_KEY = "lqPM4SwNSrTj+V6Z1QHFebytSyIvZFli8mnU73eB4x0="
 
 
@@ -81,8 +86,7 @@ def _signature_is_valid(manifest_bytes, signature):
         )
         public_key.verify(signature, manifest_bytes)
         return True
-    except (InvalidSignature, ValueError):
-        # ValueError = klíč není platný (třeba ještě placeholder)
+    except InvalidSignature:
         return False
 
 
@@ -166,9 +170,9 @@ def is_newer_version(latest):
         """Turns a version string into a list of numbers."""
         return [int(x) for x in v.strip("v").split(".") if x.isdigit()]
 
-    if AGENT_VERSION and latest:
-        return parse(latest) > parse(AGENT_VERSION)
-    return False
+    if not latest:
+        return False
+    return parse(latest) > parse(AGENT_VERSION)
 
 
 def update_agent(args=None):
@@ -182,7 +186,11 @@ def update_agent(args=None):
 
         # 2) Ověř, že release obsahuje novější verzi.
         latest = release_data.get("tag_name")
-        if not latest or not is_newer_version(latest):
+        newer = is_newer_version(latest)
+        # Až když GitHub odpověděl a verze jsou porovnané. Po 403 nebo timeoutu se datum nezapíše,
+        # takže agent-service to zkusí znova za hodinu, ne až zítra
+        LAST_UPDATE_CHECK_FILE.write_text(date.today().isoformat())
+        if not newer:
             logger.info("The agent is up to date.")
             return False
 
@@ -217,6 +225,9 @@ def update_agent(args=None):
             shutil.rmtree(update_dir, ignore_errors=True)
             return False
 
+        # před spuštěním updateru, zabalená verze hned potom končí přes os._exit
+        logger.info("New exe files downloaded to: %s", update_dir)
+
         # 6) Spusť updater jako samostatný proces, který se postará o aktualizaci
         _launch_updater(update_dir / "agent-updater.exe", update_dir)
 
@@ -224,7 +235,6 @@ def update_agent(args=None):
         if getattr(sys, "frozen", False):
             _terminate_current_process()
 
-        logger.info("New exe files downloaded to: %s", update_dir)
         return True
     except Exception as e:
         logger.warning("Update failed: %s", e)
@@ -233,16 +243,13 @@ def update_agent(args=None):
         return False
 
 
-def check_for_update(args=None, auto_update=False):
+def check_for_update(args):
     """Checks for a new version and optionally starts the update."""
-    if args is not None and hasattr(args, "auto"):
-        auto_update = bool(args.auto)
-
     latest = get_latest_github_version()
 
     if latest and is_newer_version(latest):
         logger.info("New version available: %s. Current: %s", latest, AGENT_VERSION)
-        if auto_update:
+        if args.auto:
             update_agent()
         else:
             response = (

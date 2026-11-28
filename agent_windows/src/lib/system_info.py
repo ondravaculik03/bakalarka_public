@@ -49,10 +49,11 @@ _CIM_FIELDS = (
 # Jeden dotaz na Defender a firewall. Každý cmdlet má vlastní try/catch, aby
 # chyba jedné skupiny (třeba chybějící Defender) neshodila ostatní (třeba
 # firewall). Skupina, která selže, zapíše svůj název do _errors místo
-# neúplných dat.
+# neúplných dat a chybu z PowerShellu do _messages, ať je v logu proč.
 _PROTECTION_STATUS_SCRIPT = r"""
 $result = @{}
 $errors = @()
+$messages = @()
 
 try {
     $mp = Get-MpComputerStatus
@@ -66,6 +67,7 @@ try {
     $result.av_full_scan_overdue = [bool]$mp.FullScanOverdue
 } catch {
     $errors += "defender_status"
+    $messages += "defender_status: $_"
 }
 
 try {
@@ -74,6 +76,7 @@ try {
     $result.av_active_detection_names = @($threats | ForEach-Object { $_.ThreatName })
 } catch {
     $errors += "defender_detections"
+    $messages += "defender_detections: $_"
 }
 
 try {
@@ -97,6 +100,7 @@ try {
     $result.av_exclusion_paths = $paths
 } catch {
     $errors += "defender_exclusions"
+    $messages += "defender_exclusions: $_"
 }
 
 try {
@@ -106,6 +110,7 @@ try {
     }
 } catch {
     $errors += "firewall"
+    $messages += "firewall: $_"
 }
 
 try {
@@ -120,9 +125,11 @@ try {
     })
 } catch {
     $errors += "security_center"
+    $messages += "security_center: $_"
 }
 
 $result._errors = $errors
+$result._messages = $messages
 [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 5
 """
 
@@ -161,6 +168,7 @@ _PROTECTION_STATUS_GROUPS = {
 _HYGIENE_SCRIPT = r"""
 $result = @{}
 $errors = @()
+$messages = @()
 
 try {
     $hotfix = Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 1
@@ -170,6 +178,7 @@ try {
     $result.days_since_last_update = [int]((Get-Date) - $hotfix.InstalledOn).Days
 } catch {
     $errors += "patch_days_since_update"
+    $messages += "patch_days_since_update: $_"
 }
 
 try {
@@ -180,6 +189,7 @@ try {
     $result.windows_update_reboot_pending = [bool]($cbsPending -or $wuPending)
 } catch {
     $errors += "patch_reboot_pending"
+    $messages += "patch_reboot_pending: $_"
 }
 
 try {
@@ -198,6 +208,7 @@ try {
     $result.local_admin_usernames = $admins
 } catch {
     $errors += "account_local_admins"
+    $messages += "account_local_admins: $_"
 }
 
 try {
@@ -209,6 +220,7 @@ try {
     $result.builtin_administrator_enabled = [bool]$adminAccount.Enabled
 } catch {
     $errors += "account_builtin_administrator"
+    $messages += "account_builtin_administrator: $_"
 }
 
 try {
@@ -217,6 +229,7 @@ try {
     $result.guest_account_enabled = [bool]$guestAccount.Enabled
 } catch {
     $errors += "account_guest_account"
+    $messages += "account_guest_account: $_"
 }
 
 try {
@@ -226,6 +239,7 @@ try {
     $result.rdp_enabled = ($rdpValue -eq 0)
 } catch {
     $errors += "exposure_rdp"
+    $messages += "exposure_rdp: $_"
 }
 
 try {
@@ -240,6 +254,7 @@ try {
     }
 } catch {
     $errors += "exposure_autorun"
+    $messages += "exposure_autorun: $_"
 }
 
 try {
@@ -250,6 +265,7 @@ try {
     $result.bitlocker_protection_status = [string]$bitlockerStatus.ProtectionStatus
 } catch {
     $errors += "exposure_bitlocker"
+    $messages += "exposure_bitlocker: $_"
 }
 
 try {
@@ -257,6 +273,7 @@ try {
     $result.uac_enabled = ([int]$uacValue -ne 0)
 } catch {
     $errors += "exposure_uac"
+    $messages += "exposure_uac: $_"
 }
 
 try {
@@ -264,9 +281,11 @@ try {
     $result.smbv1_enabled = ($smb1.State -eq "Enabled")
 } catch {
     $errors += "exposure_smbv1"
+    $messages += "exposure_smbv1: $_"
 }
 
 $result._errors = $errors
+$result._messages = $messages
 [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 5
 """
 
@@ -305,6 +324,7 @@ _HYGIENE_FIELD_SECTIONS = {
 _GENERAL_HEALTH_SCRIPT = r"""
 $result = @{}
 $errors = @()
+$messages = @()
 
 try {
     $metric = Get-CimInstance -ClassName Win32_ReliabilityStabilityMetrics -ErrorAction Stop |
@@ -318,6 +338,7 @@ try {
     $result.stability_index = $metric.SystemStabilityIndex
 } catch {
     $errors += "general_health_stability"
+    $messages += "general_health_stability: $_"
 }
 
 try {
@@ -330,9 +351,11 @@ try {
     $result.disk_total_bytes = $disk.Size
 } catch {
     $errors += "general_health_disk"
+    $messages += "general_health_disk: $_"
 }
 
 $result._errors = $errors
+$result._messages = $messages
 [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 5
 """
 
@@ -469,6 +492,7 @@ def _collect_identity(collection_errors):
         for field in _CIM_FIELDS:
             value = cim_identity.get(field)
             if value in (None, ""):
+                logger.warning("Couldn't read %s: no value", field)
                 collection_errors.append(field)
             else:
                 identity[field] = value
@@ -501,12 +525,16 @@ def _collect_protection_status(collection_errors):
         return protection_status
 
     failed_groups = set(raw.get("_errors") or [])
+    for message in raw.get("_messages") or []:
+        # strip: některé chyby z PowerShellu končí \r\n a v logu by byl prázdný řádek
+        logger.warning("Couldn't read %s", message.strip())
     for group, fields in _PROTECTION_STATUS_GROUPS.items():
         if group in failed_groups:
             collection_errors.extend(fields)
             continue
         for field in fields:
             if field not in raw or raw[field] is None:
+                logger.warning("Couldn't read %s: no value", field)
                 collection_errors.append(field)
             else:
                 protection_status[field] = raw[field]
@@ -534,12 +562,16 @@ def _collect_hygiene(collection_errors):
         return sections
 
     failed_groups = set(raw.get("_errors") or [])
+    for message in raw.get("_messages") or []:
+        # strip: některé chyby z PowerShellu končí \r\n a v logu by byl prázdný řádek
+        logger.warning("Couldn't read %s", message.strip())
     for group, fields in _HYGIENE_GROUPS.items():
         if group in failed_groups:
             collection_errors.extend(fields)
             continue
         for field in fields:
             if field not in raw or raw[field] is None:
+                logger.warning("Couldn't read %s: no value", field)
                 collection_errors.append(field)
             else:
                 sections[_HYGIENE_FIELD_SECTIONS[field]][field] = raw[field]
@@ -569,12 +601,16 @@ def _collect_general_health(os_last_boot_time_raw, collection_errors):
         return general_health
 
     failed_groups = set(raw.get("_errors") or [])
+    for message in raw.get("_messages") or []:
+        # strip: některé chyby z PowerShellu končí \r\n a v logu by byl prázdný řádek
+        logger.warning("Couldn't read %s", message.strip())
     for group, fields in _GENERAL_HEALTH_GROUPS.items():
         if group in failed_groups:
             collection_errors.extend(fields)
             continue
         for field in fields:
             if field not in raw or raw[field] is None:
+                logger.warning("Couldn't read %s: no value", field)
                 collection_errors.append(field)
             else:
                 general_health[field] = raw[field]

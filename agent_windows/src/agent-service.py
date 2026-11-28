@@ -1,8 +1,8 @@
 import json
 import logging
-import os
 import sys
-from pathlib import Path
+from datetime import date
+from logging.handlers import RotatingFileHandler
 
 import requests
 from lib.message_sender import MessageSender
@@ -10,18 +10,34 @@ from lib.system_info_reporter import SystemInfoReporter
 
 from src import config, updater
 
+# Kontrola ještě před logováním: do nedůvěryhodné složky nesmí jít ani log, uživatelé by ho
+# mohli číst. Proto konec bez zprávy, chybu ukáže jen kód 1 v "Last Run Result" úlohy.
+if not config.is_config_dir_trusted():
+    sys.exit(1)
+
 # Nastavení základního logování do C:\ProgramData\Mastiff\agent_info.log
-log_dir = Path(os.getenv("PROGRAMDATA", "C:\\ProgramData")) / "Mastiff"
-log_dir.mkdir(parents=True, exist_ok=True)
-log_file = log_dir / "agent_info.log"
+log_file = config.CONFIG_DIR / "agent_info.log"
+# Nejvýš 10 MB + jedna starší kopie .1, jinak by log rostl napořád.
+# encoding nutně: vlastní handler bez něj znak mimo kódovou stránku (třeba "ř") nezapíše
+# a celý řádek se ztratí
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
-    filename=str(log_file),
-    filemode="a",
+    handlers=[
+        RotatingFileHandler(log_file, maxBytes=10_000_000, backupCount=1, encoding="utf-8")
+    ],
 )
 
 logger = logging.getLogger(__name__)
+
+
+def update_checked_today():
+    """Returns True when the last update check that got an answer from GitHub was today."""
+    # soubor chybí, nejde přečíst nebo je v něm nesmysl = zkontroluj znova
+    try:
+        return updater.LAST_UPDATE_CHECK_FILE.read_text().strip() == date.today().isoformat()
+    except Exception:
+        return False
 
 
 class Agent:
@@ -66,7 +82,9 @@ class Agent:
 
 
 if __name__ == "__main__":
-    if updater.is_newer_version(updater.get_latest_github_version()):
+    # GitHub dovolí 60 dotazů za hodinu z jedné IP a ve škole je za ní třeba víc strojů,
+    # proto jen jednou denně. agent-cli check-update / update se ptá vždycky
+    if not update_checked_today():
         updater.update_agent()
     agent = Agent()
     agent.start_agent()

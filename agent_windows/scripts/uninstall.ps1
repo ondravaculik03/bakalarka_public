@@ -2,15 +2,18 @@
 $INSTALL_DIR = "$env:ProgramFiles\Mastiff"
 $CONFIG_DIR = "$env:ProgramData\Mastiff"
 
+# rmdir místo Remove-Item: Remove-Item -Recurse v PowerShellu 5.1 projde junction uvnitř složky
+# a smaže i to, kam vede. rmdir /s smaže jen junction samotnou.
+
 # Odstranění souborů
 if (Test-Path $INSTALL_DIR) {
-    Remove-Item -Path $INSTALL_DIR -Recurse -Force
+    cmd /c rmdir /s /q "$INSTALL_DIR"
     Write-Host "Install folder removed."
 }
 
-# Odstranění configu (volitelné)
+# Odstranění configu
 if (Test-Path $CONFIG_DIR) {
-    Remove-Item -Path $CONFIG_DIR -Recurse -Force
+    cmd /c rmdir /s /q "$CONFIG_DIR"
     Write-Host "Config folder removed."
 }
 

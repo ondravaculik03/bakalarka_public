@@ -9,17 +9,12 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+SYNCHRONIZE = 0x100000
+
 
 def _wait_for_process_exit(process_id, timeout_seconds=300):
     """Waits until the process with the given PID exits."""
-    if os.name != "nt":
-        return
-
-    try:
-        handle = ctypes.windll.kernel32.OpenProcess(0x100000, False, int(process_id))
-    except Exception:
-        return
-
+    handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, int(process_id))
     if not handle:
         return
 
@@ -51,12 +46,6 @@ def _restart_service(service_exe):
     subprocess.Popen([str(service_exe)], cwd=str(service_exe.parent))
 
 
-def _find_file(root_dir, file_name):
-    """Finds a file by name, also in the package's subfolders."""
-    matches = list(Path(root_dir).rglob(file_name))
-    return matches[0] if matches else None
-
-
 def _cleanup_temp_files(package_dir):
     """Removes the downloaded package folder after the update."""
     # jen package_dir, jeho rodič je instalační složka. Vlastní exe updateru může být zamčené,
@@ -69,14 +58,10 @@ def run_update(install_dir, package_dir, process_id):
     install_dir = Path(install_dir)
     package_dir = Path(package_dir)
 
-    service_exe = _find_file(package_dir, "agent-service.exe")
-    cli_exe = _find_file(package_dir, "agent-cli.exe")
+    service_exe = package_dir / "agent-service.exe"
+    cli_exe = package_dir / "agent-cli.exe"
     target_service = install_dir / "agent-service.exe"
     target_cli = install_dir / "agent-cli.exe"
-
-    if not service_exe or not cli_exe:
-        logger.warning("The package doesn't contain the required exe files.")
-        return False
 
     try:
         _wait_for_process_exit(process_id)
@@ -96,12 +81,21 @@ def main():
     parser.add_argument("--pid", required=True, type=int)
     args = parser.parse_args()
 
+    # Updater spouští služba jako SYSTEM, jeho konzoli nikdo nevidí, proto do stejného logu.
+    # Služba už skončila (updater čeká na její PID), takže do souboru nepíšou dva naráz.
+    # Cesta napsaná znova, ne přes config: config.py se do agent-updater.exe nebalí
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
+        filename=os.path.join(os.environ["PROGRAMDATA"], "Mastiff", "agent_info.log"),
+        encoding="utf-8",
     )
 
-    ok = run_update(args.install_dir, args.package_dir, args.pid)
+    try:
+        ok = run_update(args.install_dir, args.package_dir, args.pid)
+    except Exception:
+        logger.exception("Update failed")
+        ok = False
     sys.exit(0 if ok else 1)
 
 

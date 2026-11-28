@@ -1,5 +1,7 @@
 import json
 import os
+import stat
+import subprocess
 from pathlib import Path
 
 CONFIG_DIR = Path(os.getenv("PROGRAMDATA", ".")) / "Mastiff"
@@ -20,6 +22,38 @@ def load():
 
 def save(config):
     """Saves the config."""
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     with open(CONFIG_FILE, "w") as f:
         json.dump(config, f, indent=2)
+
+
+def is_config_dir_trusted():
+    """Returns True when CONFIG_DIR passes install.ps1's checks (no junction, owner, no inheritance)."""
+    # Složku dělá jen install.ps1, agent ji nikdy nevytváří: nová složka v ProgramData by dostala
+    # jeho práva a uživatelé by v ní mohli číst klíč i log. Kontroly jsou stejné jako v install.ps1.
+    # cokoli, co se nepovede (složka chybí, PowerShell spadne), znamená nedůvěryhodná
+    try:
+        if os.lstat(CONFIG_DIR).st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            return False
+        # SID místo názvů, česká Windows skupiny pojmenovávají jinak
+        script = (
+            f"$acl = Get-Acl -LiteralPath '{CONFIG_DIR}'; "
+            "[PSCustomObject]@{ "
+            "owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value; "
+            "protected = $acl.AreAccessRulesProtected "
+            "} | ConvertTo-Json -Compress"
+        )
+        result = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        acl = json.loads(result.stdout)
+        if acl["owner"] not in ("S-1-5-18", "S-1-5-32-544"):
+            return False
+        # pořád dědí z ProgramData = icacls z install.ps1 na ni nikdy neběžel
+        return acl["protected"] is True
+    except Exception:
+        return False

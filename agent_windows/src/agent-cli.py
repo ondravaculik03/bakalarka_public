@@ -99,6 +99,11 @@ if __name__ == "__main__":
                 "are for administrators only."
             )
             sys.exit(1)
+        if not config.is_config_dir_trusted():
+            logger.error(
+                "C:\\ProgramData\\Mastiff is missing or not protected. Run install.ps1 again."
+            )
+            sys.exit(1)
         args.func(args)
     else:
         parser.print_help()
