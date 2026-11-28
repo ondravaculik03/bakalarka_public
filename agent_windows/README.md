@@ -17,6 +17,8 @@ Keep the key file (%USERPROFILE%\.mastiff\release_signing_key.pem) and its passp
 
 CLI usage
 
+The agent needs Windows 10 or newer: it's built with Python 3.13+, which doesn't run on Windows 8.1 or Server 2012 R2.
+
 Run agent-cli in an administrator prompt, its files in C:\ProgramData\Mastiff are for administrators only.
 
 The agent sends check-ins only after the machine is enrolled with agent-cli enroll.

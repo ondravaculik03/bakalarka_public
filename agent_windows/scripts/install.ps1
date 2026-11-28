@@ -97,8 +97,11 @@ if ($env:Path -notlike "*$INSTALL_DIR*") {
 }
 
 # Scheduled tasks
-schtasks /create /tn "MonitoringAgent" /tr "`"$INSTALL_DIR\agent-service.exe`"" /sc onstart /ru SYSTEM /f | Out-Null
-schtasks /create /tn "MonitoringAgentHourly" /tr "`"$INSTALL_DIR\agent-service.exe`"" /sc hourly /ru SYSTEM /f | Out-Null
+# --% preda zbytek radku schtasks beze zmeny, jinak PowerShell 5.1 zahodi vnitrni uvozovky
+# a ulohu rozdeli na "C:\Program" + argumenty, beh pak skonci 0x80070002 (soubor nenalezen).
+# Za --% nejde dat | Out-Null, slo by to do schtasks jako argument
+schtasks --% /create /tn "MonitoringAgent" /tr "\"%ProgramFiles%\Mastiff\agent-service.exe\"" /sc onstart /ru SYSTEM /f
+schtasks --% /create /tn "MonitoringAgentHourly" /tr "\"%ProgramFiles%\Mastiff\agent-service.exe\"" /sc hourly /ru SYSTEM /f
 
 # Cleanup
 Remove-Item -Path $temp -Recurse -Force

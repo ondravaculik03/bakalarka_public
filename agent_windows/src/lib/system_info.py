@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 # Jeden CIM dotaz na pole identity. Agent běží jako SYSTEM (scheduled task),
 # takže getpass.getuser() by vrátil "SYSTEM" - Win32_ComputerSystem.UserName
 # vrací uživatele přihlášeného ke konzoli, ať se ptá kdokoli.
-_CIM_SCRIPT = (
+_IDENTITY_SCRIPT = (
     "$cs = Get-CimInstance -ClassName Win32_ComputerSystem; "
     "$os = Get-CimInstance -ClassName Win32_OperatingSystem; "
     "$bios = Get-CimInstance -ClassName Win32_BIOS; "
@@ -28,16 +28,16 @@ _CIM_SCRIPT = (
     "os_name = ([string]$os.Caption).Trim(); "
     "os_edition = $edition; "
     # Použije se pro uptime_seconds v general health, ať není druhý dotaz na
-    # Win32_OperatingSystem. Není to pole identity, proto chybí v _CIM_FIELDS.
+    # Win32_OperatingSystem. Není to pole identity, proto chybí v _IDENTITY_FIELDS.
     "os_last_boot_time = $os.LastBootUpTime; "
     # Surová čísla, _device_type z nich udělá device_type. Taky chybí
-    # v _CIM_FIELDS.
+    # v _IDENTITY_FIELDS.
     "pc_system_type = $cs.PCSystemType; "
     "product_type = $os.ProductType "
     "} | ConvertTo-Json -Compress"
 )
 
-_CIM_FIELDS = (
+_IDENTITY_FIELDS = (
     "current_user",
     "os_version",
     "os_build",
@@ -319,7 +319,7 @@ _HYGIENE_FIELD_SECTIONS = {
 
 # General health - jen informace navíc, ne riziko, do state/points se
 # nezapočítává. uptime_seconds se tady nezjišťuje: počítá se v Pythonu
-# z os_last_boot_time, který už načetl _CIM_SCRIPT pro identitu, ať není
+# z os_last_boot_time, který už načetl _IDENTITY_SCRIPT pro identitu, ať není
 # druhý dotaz na Win32_OperatingSystem.
 _GENERAL_HEALTH_SCRIPT = r"""
 $result = @{}
@@ -410,7 +410,7 @@ def _parse_dotnet_json_date_ms(value):
 
 def _run_powershell(script):
     """Runs a PowerShell script and returns its JSON output."""
-    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    creationflags = subprocess.CREATE_NO_WINDOW
     # Bez UTF8 píše PowerShell výstup v kódové stránce konzole a znaky
     # s diakritikou (třeba "Správce") by se rozbily.
     script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + script
@@ -488,8 +488,8 @@ def _collect_identity(collection_errors):
         collection_errors.append("ip_addresses")
 
     try:
-        cim_identity = _run_powershell(_CIM_SCRIPT)
-        for field in _CIM_FIELDS:
+        cim_identity = _run_powershell(_IDENTITY_SCRIPT)
+        for field in _IDENTITY_FIELDS:
             value = cim_identity.get(field)
             if value in (None, ""):
                 logger.warning("Couldn't read %s: no value", field)
@@ -506,7 +506,7 @@ def _collect_identity(collection_errors):
             identity["device_type"] = device_type
     except Exception:
         logger.exception("Couldn't read the CIM/WMI info")
-        collection_errors.extend(_CIM_FIELDS)
+        collection_errors.extend(_IDENTITY_FIELDS)
         collection_errors.append("device_type")
 
     return identity, os_last_boot_time_raw

@@ -40,7 +40,7 @@ def _backup_and_replace(target_path, source_path):
     shutil.copy2(source_path, target_path)
 
 
-def _restart_service(service_exe):
+def _start_agent_service(service_exe):
     """Starts the new version of the service after the update."""
     service_exe = Path(service_exe)
     subprocess.Popen([str(service_exe)], cwd=str(service_exe.parent))
@@ -67,7 +67,7 @@ def run_update(install_dir, package_dir, process_id):
         _wait_for_process_exit(process_id)
         _backup_and_replace(target_service, service_exe)
         _backup_and_replace(target_cli, cli_exe)
-        _restart_service(target_service)
+        _start_agent_service(target_service)
         return True
     finally:
         _cleanup_temp_files(package_dir)

@@ -10,10 +10,11 @@ logger = logging.getLogger(__name__)
 
 class MessageSender:
     def __init__(self, server_url: str, agent_id: str):
+        """Keeps the server address and the agent ID for the request and the log lines."""
         self.server_url = server_url
         self.agent_id = agent_id
 
-    def send_message(self, content: dict, message_count: int):
+    def send_message(self, content: dict):
         """Sends the check-in with the machine certificate, returns True on success."""
         payload = {"client_timestamp": int(time.time()), "content": content}
 
@@ -28,11 +29,7 @@ class MessageSender:
             )
 
             if response.status_code == 200:
-                logger.info(
-                    "%s: Check-in delivered - sent in total: %d",
-                    self.agent_id,
-                    message_count,
-                )
+                logger.info("%s: Check-in delivered", self.agent_id)
                 return True
             elif response.status_code == 401:
                 logger.error(
@@ -49,8 +46,11 @@ class MessageSender:
                 )
                 return False
 
-        except requests.exceptions.ConnectionError:
+        except requests.exceptions.RequestException as e:
             logger.error(
-                "%s: Can't connect to the server %s", self.agent_id, self.server_url
+                "%s: Can't connect to the server %s - %s",
+                self.agent_id,
+                self.server_url,
+                e,
             )
             return False

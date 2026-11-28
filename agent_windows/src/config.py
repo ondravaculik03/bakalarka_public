@@ -48,7 +48,7 @@ def is_config_dir_trusted():
             text=True,
             encoding="utf-8",
             timeout=30,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
         acl = json.loads(result.stdout)
         if acl["owner"] not in ("S-1-5-18", "S-1-5-32-544"):

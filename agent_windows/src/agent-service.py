@@ -1,10 +1,8 @@
-import json
 import logging
 import sys
 from datetime import date
 from logging.handlers import RotatingFileHandler
 
-import requests
 from lib.message_sender import MessageSender
 from lib.system_info_reporter import SystemInfoReporter
 
@@ -42,6 +40,7 @@ def update_checked_today():
 
 class Agent:
     def __init__(self):
+        """Loads the config and ends the run when the machine isn't enrolled."""
         cfg = config.load()
         self.agent_id = cfg.get("agent_id")
         self.server_url = cfg.get("server_url")
@@ -55,30 +54,14 @@ class Agent:
             sys.exit(1)
         self._message_sender = MessageSender(self.server_url, self.agent_id)
         self._system_info_reporter = SystemInfoReporter()
-        self.message_count = 0
 
-    def send_message(self, content):
-        """Sends the check-in to the server over mutual TLS."""
-        try:
-            return self._message_sender.send_message(
-                json.loads(content), self.message_count
-            )
-
-        except requests.exceptions.RequestException as e:
-            logger.error("%s: Sending the check-in failed - %s", self.agent_id, e)
-            return False
-
-    def start_agent(self):
+    def send_check_in(self):
         """Collects the system info and sends one check-in."""
         logger.info("Agent %s starting...", self.agent_id)
         logger.info("Server URL: %s", self.server_url)
 
-        self.message_count += 1
         system_info = self._system_info_reporter.report_system_info()
-
-        content = json.dumps(system_info, ensure_ascii=False)
-
-        self.send_message(content)
+        self._message_sender.send_message(system_info)
 
 
 if __name__ == "__main__":
@@ -87,4 +70,4 @@ if __name__ == "__main__":
     if not update_checked_today():
         updater.update_agent()
     agent = Agent()
-    agent.start_agent()
+    agent.send_check_in()
