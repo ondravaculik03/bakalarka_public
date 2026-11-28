@@ -97,11 +97,17 @@ if ($env:Path -notlike "*$INSTALL_DIR*") {
 }
 
 # Scheduled tasks
-# --% preda zbytek radku schtasks beze zmeny, jinak PowerShell 5.1 zahodi vnitrni uvozovky
-# a ulohu rozdeli na "C:\Program" + argumenty, beh pak skonci 0x80070002 (soubor nenalezen).
-# Za --% nejde dat | Out-Null, slo by to do schtasks jako argument
-schtasks --% /create /tn "MonitoringAgent" /tr "\"%ProgramFiles%\Mastiff\agent-service.exe\"" /sc onstart /ru SYSTEM /f
-schtasks --% /create /tn "MonitoringAgentHourly" /tr "\"%ProgramFiles%\Mastiff\agent-service.exe\"" /sc hourly /ru SYSTEM /f
+# Register-ScheduledTask misto schtasks: schtasks neumi nastavit beh na baterku (notebook by jinak
+# na baterce vubec nehlasil) a cestu bere jako jeden retezec s uvozovkami, ktere PowerShell 5.1 zahodi.
+# Tady je cesta zvlast, takze uvozovky nejsou potreba. S-1-5-18 = SYSTEM, SID kvuli ceskym nazvum.
+$action = New-ScheduledTaskAction -Execute "$INSTALL_DIR\agent-service.exe"
+$principal = New-ScheduledTaskPrincipal -UserId "S-1-5-18" -LogonType ServiceAccount -RunLevel Highest
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+# Hned po startu jeste nemusi bezet sit, check-in by spadl a dalsi by byl az za hodinu
+$startup = New-ScheduledTaskTrigger -AtStartup
+$startup.Delay = "PT1M"
+Register-ScheduledTask -TaskName "MonitoringAgent" -Action $action -Trigger $startup -Principal $principal -Settings $settings -Force | Out-Null
+Register-ScheduledTask -TaskName "MonitoringAgentHourly" -Action $action -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1)) -Principal $principal -Settings $settings -Force | Out-Null
 
 # Cleanup
 Remove-Item -Path $temp -Recurse -Force
