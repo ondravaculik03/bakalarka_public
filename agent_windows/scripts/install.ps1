@@ -55,7 +55,7 @@ if (Test-Path $CONFIG_DIR) {
     if ($owner -ne "S-1-5-18" -and $owner -ne "S-1-5-32-544") {
         throw $notOursMessage
     }
-    # Pořád dědí z ProgramData = náš icacls na ni nikdy neběžel (třeba ji vytvořil sám agent)
+    # Pořád dědí z ProgramData = náš icacls na ni nikdy neběžel
     if (-not $acl.AreAccessRulesProtected) {
         throw $notOursMessage
     }
@@ -96,7 +96,7 @@ if ($env:Path -notlike "*$INSTALL_DIR*") {
     $env:Path += ";$INSTALL_DIR"
 }
 
-# Scheduled tasks
+# Naplánované úlohy
 # Register-ScheduledTask misto schtasks: schtasks neumi nastavit beh na baterku (notebook by jinak
 # na baterce vubec nehlasil) a cestu bere jako jeden retezec s uvozovkami, ktere PowerShell 5.1 zahodi.
 # Tady je cesta zvlast, takze uvozovky nejsou potreba. S-1-5-18 = SYSTEM, SID kvuli ceskym nazvum.
@@ -109,7 +109,7 @@ $startup.Delay = "PT1M"
 Register-ScheduledTask -TaskName "MonitoringAgent" -Action $action -Trigger $startup -Principal $principal -Settings $settings -Force | Out-Null
 Register-ScheduledTask -TaskName "MonitoringAgentHourly" -Action $action -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval (New-TimeSpan -Hours 1)) -Principal $principal -Settings $settings -Force | Out-Null
 
-# Cleanup
+# Úklid
 Remove-Item -Path $temp -Recurse -Force
 
 Write-Host "Done. Next: agent-cli enroll <server> --code <code> --cert-hash <hash> (copy it from the dashboard's Add machines)"

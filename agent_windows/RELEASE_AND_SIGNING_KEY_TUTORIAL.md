@@ -16,7 +16,7 @@ All commands run in PowerShell from the `agent_windows` folder.
 
 ## Once: create the key
 
-Do this before the first signed release (2.0.27), and never again unless the key is lost or stolen.
+Already done (for 2.0.27). Do it again only if the key is lost or stolen.
 
 ### 1. Create the key
 
@@ -34,10 +34,9 @@ It refuses to overwrite a key that already exists.
 
 ### 2. Put the public key into the agent
 
-In `src/updater.py`, replace the line `RELEASE_PUBLIC_KEY = "PASTE_FROM_create_release_signing_key.py"`
-with the printed line.
+In `src/updater.py`, replace the `RELEASE_PUBLIC_KEY = "..."` line with the printed line.
 
-`sign_release.py` refuses to sign while this line is the placeholder or another key's.
+`sign_release.py` refuses to sign while this line is another key's.
 
 ### 3. Back up the key
 
@@ -59,19 +58,24 @@ higher version.
 
 ### 2. Build
 
+Build from a venv in `agent_windows` (gitignored), made once with `py -3.14 -m venv venv` and
+`venv\Scripts\pip install -r requirements.txt` (the py launcher picks the version; a bare
+`python` may be an older one).
+
 ```powershell
-python scripts/build.py
+venv\Scripts\python scripts/build.py
 ```
 
 `dist/` now has the three exes, e.g. `agent-service-2.0.28-amd64.exe`.
 
-Build with Python 3.13 or newer. The agent's TLS is the `ssl` module (OpenSSL) of the Python
-that builds the exes, so an old build Python means an old TLS library on every machine.
+Build with Python 3.13 or newer (`venv\Scripts\python --version` must print 3.13 or newer). The
+agent's TLS is the `ssl` module (OpenSSL) of the Python that builds the exes, so an old build
+Python means an old TLS library on every machine.
 
 ### 3. Sign
 
 ```powershell
-python scripts/sign_release.py
+venv\Scripts\python scripts/sign_release.py
 ```
 
 Type the passphrase. `dist/` now also has `release-manifest.json` and `release-manifest.json.sig`.
@@ -90,8 +94,8 @@ $p = (Start-Process notepad -PassThru).Id
 & "C:\Program Files\Mastiff\update\agent-updater.exe" --install-dir "C:\Program Files\Mastiff" --package-dir "C:\Program Files\Mastiff\update" --pid $p
 ```
 
-- `agent-cli --version` shows the new version, `agent_info.log` has the updater's lines and then
-  `Check-in delivered`, and the dashboard's Last seen is now.
+- `agent-cli --version` shows the new version, `agent_info.log` gets a new `Check-in delivered`,
+  and the dashboard's Last seen is now.
 - Run `schtasks /run /tn MonitoringAgent` and check that `agent_info.log` gets a new
   `Check-in delivered`. The updater started from an admin window runs the service as that admin;
   the scheduled task is the real SYSTEM run every machine does.
@@ -115,16 +119,10 @@ To check right away, on the machine as admin:
 agent-cli update
 ```
 
-Then look at `C:\ProgramData\Mastiff\agent_info.log`:
+Then look at its output (automatic updates write the same lines to `C:\ProgramData\Mastiff\agent_info.log`):
 - `New exe files downloaded to: C:\Program Files\Mastiff\update` - the update passed the checks.
 - after a minute `agent-cli --version` shows the new version.
 - `Update refused: ...` - see Troubleshooting.
-
-## The first signed release (2.0.27)
-
-Machines on 2.0.26 don't check signatures yet, so they install 2.0.27 the old way, one last time.
-From 2.0.27 on every update is checked. Do the "Once" part first, then a normal release, and check
-one machine (step 6) - that's the first time the new update folder and the new updater run for real.
 
 ## Troubleshooting
 
@@ -134,7 +132,7 @@ one machine (step 6) - that's the first time the new update folder and the new u
 | `Update refused: the release signature is not valid.` | the manifest was signed with another key, changed after signing, or `RELEASE_PUBLIC_KEY` is wrong | sign again with the right key and re-upload; check the key line in `src/updater.py` |
 | `Update refused: the signed version ... doesn't match the release ...` | the tag isn't `v` + the version you built and signed | fix the tag, or rebuild and re-sign with the right `__version__` |
 | `Update refused: agent-cli.exe doesn't match the signed manifest.` | an exe was rebuilt or replaced after signing | run `sign_release.py` again and re-upload all 5 files |
-| `Update failed: ...` | download error, no network, or the agent can't write to `Program Files\Mastiff` | usually fixes itself at the next run; a manual `agent-cli update` must run as admin |
+| `Update failed: ...` | download error, no network, or the agent can't write to `Program Files\Mastiff` | usually fixes itself at the next day's check; a manual `agent-cli update` must run as admin |
 
 `sign_release.py` itself stops when an exe of the current version is missing in `dist/` (build
 first), when the passphrase is wrong, or when the key doesn't match `RELEASE_PUBLIC_KEY` in
@@ -151,8 +149,8 @@ first), when the passphrase is wrong, or when the key doesn't match `RELEASE_PUB
 ## Proving it works (optional, e.g. for the thesis)
 
 On a lab machine already on the signed version: make a test release with a higher tag and upload a
-wrong `release-manifest.json.sig` (e.g. the one from an older release). Run step 6 - the log must
-say `Update refused: the release signature is not valid.` and the version must stay the same.
+wrong `release-manifest.json.sig` (e.g. the one from an older release). Run step 6 - it must
+print `Update refused: the release signature is not valid.` and the version must stay the same.
 **Delete the test release right after** - while it's the latest release, every agent refuses it and
 none of them gets real updates.
 

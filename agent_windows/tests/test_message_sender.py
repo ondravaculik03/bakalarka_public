@@ -28,7 +28,7 @@ def test_send_message_success(message_sender_instance, mock_content, caplog):
             assert result is True
             mock_post.assert_called_once()
 
-            # Verify payload structure (the timestamp is not checked for an exact value)
+            # client_timestamp je aktuální čas, kontroluje se jen typ
             args, kwargs = mock_post.call_args
             assert args[0] == "http://test-server.com/api/message"
             payload = kwargs["json"]

@@ -10,6 +10,11 @@ KEY_FILE = CONFIG_DIR / "agent.key"
 CERTIFICATE_FILE = CONFIG_DIR / "agent.pem"
 CA_FILE = CONFIG_DIR / "ca.pem"
 
+# celé cesty: Windows hledá exe v aktuální složce dřív než v System32 a PATH, agent-cli spuštěný
+# jako admin ze složky, kam může psát uživatel, by spustil podstrčený powershell.exe
+POWERSHELL_EXE = Path(os.environ["SystemRoot"]) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+SCHTASKS_EXE = Path(os.environ["SystemRoot"]) / "System32" / "schtasks.exe"
+
 
 def load():
     """Loads the config, an empty one if it doesn't exist yet."""
@@ -43,7 +48,7 @@ def is_config_dir_trusted():
             "} | ConvertTo-Json -Compress"
         )
         result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [str(POWERSHELL_EXE), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
             encoding="utf-8",

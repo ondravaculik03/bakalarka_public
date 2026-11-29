@@ -29,9 +29,7 @@ PyInstaller.__main__.run(
         "--onefile",
         "--noconsole",
         f"--distpath={dist_dir}",
-        f'--add-data={src_dir / "config.py"};.',
         f'--add-data={src_dir / "lib"};lib',
-        "--hidden-import=lib.system_info",
         # lib je jen jako data, PyInstaller nevidí jeho importy a platform jinak nikdo nepřitáhne
         "--hidden-import=platform",
         "--clean",
@@ -46,7 +44,6 @@ PyInstaller.__main__.run(
         "--onefile",
         "--console",
         f"--distpath={dist_dir}",
-        f'--add-data={src_dir / "config.py"};.',
         "--clean",
     ]
 )

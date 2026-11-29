@@ -7,6 +7,7 @@ import subprocess
 import time
 
 from src import __version__ as AGENT_VERSION
+from src import config
 
 logger = logging.getLogger(__name__)
 
@@ -415,7 +416,7 @@ def _run_powershell(script):
     # s diakritikou (třeba "Správce") by se rozbily.
     script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; " + script
     result = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+        [str(config.POWERSHELL_EXE), "-NoProfile", "-NonInteractive", "-Command", script],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -455,9 +456,6 @@ def _device_type(product_type, pc_system_type):
 
 def _collect_identity(collection_errors):
     """Collects the identity fields, returns (identity, os_last_boot_time_raw)."""
-    # os_last_boot_time_raw není pole identity, dostane ho
-    # _collect_general_health, aby uptime_seconds nepotřeboval druhý dotaz na
-    # Win32_OperatingSystem.
     identity = {}
     os_last_boot_time_raw = None
 
@@ -581,7 +579,6 @@ def _collect_hygiene(collection_errors):
 
 def _collect_general_health(os_last_boot_time_raw, collection_errors):
     """Collects the general health info (uptime, stability, disk)."""
-    # Jen informace navíc, ne riziko - do state/points se nikdy nezapočítává.
     general_health = {}
 
     boot_time_ms = _parse_dotnet_json_date_ms(os_last_boot_time_raw)

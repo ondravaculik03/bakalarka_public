@@ -64,7 +64,8 @@ def check_fingerprint(certificate, cert_hash):
 
 def load_or_make_key_and_id():
     """Returns the machine's key and agent_id, the existing ones or new ones."""
-    # odebraný stroj se zapíše znova se stejným klíčem a ID, takže jeho historie pokračuje
+    # odebraný stroj se zapíše znova se stejným klíčem a ID, server ho ale bere jako nový stroj
+    # (historie se smazala s odebráním)
     cfg = config.load()
     if config.KEY_FILE.exists() and cfg.get("agent_id"):
         with open(config.KEY_FILE, "rb") as f:
@@ -145,7 +146,7 @@ def enroll(server_url, code, cert_hash):
     config.save(cfg)
 
     # úloha spouští agent-service jako SYSTEM, stejně jako každý další check-in
-    result = subprocess.run(["schtasks", "/run", "/tn", "MonitoringAgent"], capture_output=True)
+    result = subprocess.run([str(config.SCHTASKS_EXE), "/run", "/tn", "MonitoringAgent"], capture_output=True)
     if result.returncode == 0:
         logger.info("Enrolled as %s (%s). The first check-in is on its way.", hostname, agent_id)
     else:

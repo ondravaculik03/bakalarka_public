@@ -40,16 +40,16 @@ def write_signed_manifest(dist_dir, version, arch, key_file, passphrase):
     except ValueError:
         sys.exit("Can't load the key: wrong passphrase or not a key file.")
 
-    # Release s placeholderem nebo cizím klíčem by agenti 2.0.26 ještě nainstalovali,
-    # ale pak by odmítli každou další aktualizaci, proto se v tom případě nepodepisuje nic.
+    # Release, jehož exe mají v updater.py jiný klíč, než kterým je podepsaný, by agenti ještě
+    # nainstalovali, ale pak by odmítli každou další aktualizaci, proto se v tom případě nepodepisuje nic.
     public_bytes = private_key.public_key().public_bytes(
         encoding=serialization.Encoding.Raw,
         format=serialization.PublicFormat.Raw,
     )
     if base64.b64encode(public_bytes).decode("ascii") != RELEASE_PUBLIC_KEY:
         sys.exit(
-            "The key doesn't match RELEASE_PUBLIC_KEY in src/updater.py (still the placeholder, "
-            "or another key file). Nothing was signed. Fix the line and run build.py again, "
+            "The key doesn't match RELEASE_PUBLIC_KEY in src/updater.py (another key file, "
+            "or the line was changed). Nothing was signed. Fix the line and run build.py again, "
             "the built exes contain the wrong line."
         )
 
