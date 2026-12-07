@@ -21,10 +21,13 @@ _IDENTITY_SCRIPT = (
     # SilentlyContinue, aby chyba při čtení registru nechala prázdné jen
     # os_edition a neshodila celý skript.
     r"$edition = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name EditionID -ErrorAction SilentlyContinue).EditionID; "
+    # UBR = číslo měsíční aktualizace za buildem (26100.4351), WMI ho nemá
+    r"$ubr = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name UBR -ErrorAction SilentlyContinue).UBR; "
     "[PSCustomObject]@{ "
     "current_user = $cs.UserName; "
     "os_version = $os.Version; "
     "os_build = $os.BuildNumber; "
+    "os_ubr = $ubr; "
     "serial_number = $bios.SerialNumber; "
     "os_name = ([string]$os.Caption).Trim(); "
     "os_edition = $edition; "
@@ -42,6 +45,7 @@ _IDENTITY_FIELDS = (
     "current_user",
     "os_version",
     "os_build",
+    "os_ubr",
     "serial_number",
     "os_name",
     "os_edition",
@@ -105,9 +109,14 @@ try {
 }
 
 try {
-    $profiles = Get-NetFirewallProfile -Profile Domain, Private, Public
+    # ActiveStore = hodnoty, které opravdu platí (místní nastavení + group policy).
+    # Bez něj je to jen místní nastavení a DefaultInboundAction tam bývá
+    # NotConfigured, i když firewall ve skutečnosti blokuje.
+    $profiles = Get-NetFirewallProfile -Profile Domain, Private, Public -PolicyStore ActiveStore
     foreach ($p in $profiles) {
-        $result["firewall_" + $p.Name.ToLower() + "_enabled"] = [bool]$p.Enabled
+        $name = $p.Name.ToLower()
+        $result["firewall_" + $name + "_enabled"] = [bool]$p.Enabled
+        $result["firewall_" + $name + "_default_inbound_action"] = [string]$p.DefaultInboundAction
     }
 } catch {
     $errors += "firewall"
@@ -159,6 +168,9 @@ _PROTECTION_STATUS_GROUPS = {
         "firewall_domain_enabled",
         "firewall_private_enabled",
         "firewall_public_enabled",
+        "firewall_domain_default_inbound_action",
+        "firewall_private_default_inbound_action",
+        "firewall_public_default_inbound_action",
     ),
     "security_center": ("antivirus_products",),
 }
@@ -234,6 +246,15 @@ try {
 }
 
 try {
+    # Zapnuté účty s příznakem "heslo není povinné" - takový účet může mít
+    # prázdné heslo, i když to politika hesel jinak nedovolí.
+    $result.local_users_without_password_required = @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.Enabled -and -not $_.PasswordRequired } | ForEach-Object { $_.Name })
+} catch {
+    $errors += "account_password_not_required"
+    $messages += "account_password_not_required: $_"
+}
+
+try {
     $rdpValue = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop).fDenyTSConnections
     # fDenyTSConnections je obráceně, než říká název:
     # 0 = RDP zapnuté, 1 = RDP vypnuté.
@@ -241,6 +262,20 @@ try {
 } catch {
     $errors += "exposure_rdp"
     $messages += "exposure_rdp: $_"
+}
+
+try {
+    # NLA = přihlášení ještě před otevřením RDP relace. Group policy má
+    # přednost, nastavení RDP-Tcp platí jen když policy není.
+    $nlaValue = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -Name UserAuthentication -ErrorAction SilentlyContinue).UserAuthentication
+    if ($null -eq $nlaValue) {
+        $nlaValue = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -ErrorAction SilentlyContinue).UserAuthentication
+    }
+    if ($null -eq $nlaValue) { throw "UserAuthentication not found in the RDP policy nor in RDP-Tcp" }
+    $result.rdp_nla_required = ([int]$nlaValue -ne 0)
+} catch {
+    $errors += "exposure_rdp_nla"
+    $messages += "exposure_rdp_nla: $_"
 }
 
 try {
@@ -285,6 +320,54 @@ try {
     $messages += "exposure_smbv1: $_"
 }
 
+try {
+    $result.secure_boot_enabled = [bool](Confirm-SecureBootUEFI -ErrorAction Stop)
+} catch [System.PlatformNotSupportedException] {
+    # Stroj s BIOSem nebo starý VM, Secure Boot tu vůbec není. Null bez
+    # chyby, jinak by měl takový stroj chybu v collection_errors navždy.
+    # Chytá se podle typu, text hlášky je lokalizovaný.
+    $result.secure_boot_enabled = $null
+} catch {
+    $errors += "exposure_secure_boot"
+    $messages += "exposure_secure_boot: $_"
+}
+
+try {
+    # Když nic neposlouchá, hodí Get-NetTCPConnection chybu ObjectNotFound.
+    # To je prázdný seznam, ne chyba, ostatní chyby se házejí dál.
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue -ErrorVariable tcpErrors)
+    $realErrors = @($tcpErrors | Where-Object { $_.CategoryInfo.Category -ne 'ObjectNotFound' })
+    if ($realErrors.Count -gt 0) { throw $realErrors[0] }
+    # Procesy jednou pro všechny porty, ne Get-Process pro každý port zvlášť.
+    $processNames = @{}
+    foreach ($proc in Get-Process) { $processNames[[int]$proc.Id] = $proc.ProcessName }
+    $ports = @{}
+    $highProcesses = @{}
+    foreach ($l in $listeners) {
+        $address = [string]$l.LocalAddress
+        $port = [int]$l.LocalPort
+        # Jen loopback = zvenku nedostupné.
+        if ($address -like '127.*' -or $address -eq '::1') { continue }
+        $process = $processNames[[int]$l.OwningProcess]
+        # Proces mezitím skončil.
+        if ($null -eq $process) { $process = "unknown" }
+        # Od 49152 je dynamický rozsah, RPC procesy Windows tam dostanou
+        # s každým restartem jiný port. Posílá se jen jméno procesu.
+        if ($port -ge 49152) {
+            $highProcesses[[string]$process] = $true
+            continue
+        }
+        # Bez adresy: stejný port a proces na IPv4 i IPv6 (nebo na víc
+        # adaptérech) je jeden záznam.
+        $ports["$port|$process"] = [ordered]@{ port = $port; process = [string]$process }
+    }
+    $result.listening_ports = @($ports.Values | Sort-Object { $_.port }, { $_.process })
+    $result.processes_listening_on_high_ports = @($highProcesses.Keys | Sort-Object)
+} catch {
+    $errors += "exposure_listening_ports"
+    $messages += "exposure_listening_ports: $_"
+}
+
 $result._errors = $errors
 $result._messages = $messages
 [PSCustomObject]$result | ConvertTo-Json -Compress -Depth 5
@@ -296,11 +379,18 @@ _HYGIENE_GROUPS = {
     "account_local_admins": ("local_admin_count", "local_admin_usernames"),
     "account_builtin_administrator": ("builtin_administrator_enabled",),
     "account_guest_account": ("guest_account_enabled",),
+    "account_password_not_required": ("local_users_without_password_required",),
     "exposure_rdp": ("rdp_enabled",),
+    "exposure_rdp_nla": ("rdp_nla_required",),
     "exposure_autorun": ("autorun_removable_media_enabled",),
     "exposure_bitlocker": ("bitlocker_protection_status",),
     "exposure_uac": ("uac_enabled",),
     "exposure_smbv1": ("smbv1_enabled",),
+    "exposure_secure_boot": ("secure_boot_enabled",),
+    "exposure_listening_ports": (
+        "listening_ports",
+        "processes_listening_on_high_ports",
+    ),
 }
 
 # Do které sekce výstupu patří každé pole hygiene.
@@ -311,11 +401,16 @@ _HYGIENE_FIELD_SECTIONS = {
     "local_admin_usernames": "account_hygiene",
     "builtin_administrator_enabled": "account_hygiene",
     "guest_account_enabled": "account_hygiene",
+    "local_users_without_password_required": "account_hygiene",
     "rdp_enabled": "exposure_hardening",
+    "rdp_nla_required": "exposure_hardening",
     "autorun_removable_media_enabled": "exposure_hardening",
     "bitlocker_protection_status": "exposure_hardening",
     "uac_enabled": "exposure_hardening",
     "smbv1_enabled": "exposure_hardening",
+    "secure_boot_enabled": "exposure_hardening",
+    "listening_ports": "exposure_hardening",
+    "processes_listening_on_high_ports": "exposure_hardening",
 }
 
 # General health - jen informace navíc, ne riziko, do state/points se
@@ -568,6 +663,10 @@ def _collect_hygiene(collection_errors):
             collection_errors.extend(fields)
             continue
         for field in fields:
+            # Secure Boot na stroji bez UEFI: skript pošle null a skupinu
+            # nedá do _errors. Není to chyba, pole jen chybí.
+            if field == "secure_boot_enabled" and field in raw and raw[field] is None:
+                continue
             if field not in raw or raw[field] is None:
                 logger.warning("Couldn't read %s: no value", field)
                 collection_errors.append(field)
